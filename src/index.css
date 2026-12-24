@@ -1,0 +1,277 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: "Source Serif 4", ui-serif, Georgia, Cambria, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    background-color: #f8fafc;
+    color: #0f172a;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+}
+
+/* Editorial Markdown reading typography inside .okf-prose */
+.okf-prose {
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  line-height: 1.72;
+  color: #1e293b;
+  max-width: 72ch;
+}
+
+.okf-prose > *:first-child {
+  margin-top: 0;
+}
+
+.okf-prose > *:last-child {
+  margin-bottom: 0;
+}
+
+.okf-prose h1 {
+  font-family: var(--font-sans);
+  font-size: 1.75rem;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  margin-top: 0.25rem;
+  margin-bottom: 1rem;
+  text-wrap: balance;
+}
+
+.okf-prose h2 {
+  font-family: var(--font-sans);
+  font-size: 1.25rem;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: #0f172a;
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.375rem;
+  border-bottom: 1px solid #e2e8f0;
+  text-wrap: balance;
+}
+
+.okf-prose h3 {
+  font-family: var(--font-sans);
+  font-size: 1.05rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: #0f172a;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.okf-prose h4,
+.okf-prose h5,
+.okf-prose h6 {
+  font-family: var(--font-sans);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #334155;
+  margin-top: 1.25rem;
+  margin-bottom: 0.4rem;
+}
+
+.okf-prose p {
+  margin-top: 0.875rem;
+  margin-bottom: 0.875rem;
+}
+
+.okf-prose ul {
+  list-style-type: disc;
+  padding-left: 1.5rem;
+  margin-top: 0.75rem;
+  margin-bottom: 0.875rem;
+}
+
+.okf-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.5rem;
+  margin-top: 0.75rem;
+  margin-bottom: 0.875rem;
+}
+
+.okf-prose li {
+  margin-top: 0.3rem;
+  margin-bottom: 0.3rem;
+}
+
+.okf-prose li > ul,
+.okf-prose li > ol {
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.okf-prose a {
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-decoration-color: #93c5fd;
+  text-underline-offset: 2px;
+  transition: color 150ms ease, text-decoration-color 150ms ease;
+}
+
+.okf-prose a:hover {
+  color: #1e40af;
+  text-decoration-color: #1e40af;
+}
+
+.okf-prose a[data-broken="true"] {
+  color: #9a3412;
+  text-decoration-style: dashed;
+  text-decoration-color: #fdba74;
+}
+
+.okf-prose blockquote {
+  margin: 1.25rem 0;
+  padding: 0.875rem 1.125rem;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  color: #475569;
+  font-style: italic;
+}
+
+.okf-prose blockquote p {
+  margin: 0.35rem 0;
+}
+
+.okf-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  background-color: #f1f5f9;
+  color: #0f172a;
+  padding: 0.125rem 0.35rem;
+  border-radius: 0.25rem;
+}
+
+.okf-prose pre {
+  font-family: var(--font-mono);
+  font-size: 0.825rem;
+  line-height: 1.6;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  overflow-x: auto;
+  margin: 1.25rem 0;
+}
+
+.okf-prose pre code {
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+.okf-prose hr {
+  border: 0;
+  border-top: 1px solid #e2e8f0;
+  margin: 1.75rem 0;
+}
+
+.okf-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  margin: 1.25rem 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.okf-prose thead th {
+  text-align: left;
+  font-weight: 600;
+  color: #0f172a;
+  background-color: #f8fafc;
+  border-bottom: 1px solid #cbd5e1;
+  padding: 0.625rem 0.75rem;
+}
+
+.okf-prose tbody td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 0.625rem 0.75rem;
+  vertical-align: top;
+}
+
+.okf-prose tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.okf-prose sup a {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  text-decoration: none;
+  color: #1d4ed8;
+  padding: 0 0.15rem;
+}
+
+.okf-prose section.footnotes,
+.okf-prose [data-footnotes] {
+  margin-top: 2.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e2e8f0;
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.okf-prose [data-footnotes] h2,
+.okf-prose section.footnotes h2 {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #64748b;
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-top: 0;
+  margin-bottom: 0.5rem;
+}
+
+.okf-prose [data-footnotes] ol,
+.okf-prose section.footnotes ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.okf-prose [data-footnotes] p,
+.okf-prose section.footnotes p {
+  margin: 0.2rem 0;
+}
+
+.okf-prose [data-footnotes] .data-footnote-backref {
+  text-decoration: none;
+  margin-left: 0.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

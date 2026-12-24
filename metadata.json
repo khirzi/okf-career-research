@@ -1,0 +1,6 @@
+{
+  "name": "Ideal Career Research — OKF v0.3",
+  "description": "A clean, lightweight client-side viewer and validator for an Open Knowledge Format (OKF) v0.3 knowledge bundle about Ideal Career Research.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
