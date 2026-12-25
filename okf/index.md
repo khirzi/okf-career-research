@@ -8,19 +8,13 @@ description: "Personal OKF v0.3 knowledge bundle tracking roles, external eviden
 
 This bundle collects structured research for exploring an ideal career using the **Open Knowledge Format (OKF) v0.3**.
 
-> **Note:** The documents currently listed below are **starter examples** created to verify formatting, links, footnotes, and validation rules. They are not real career research yet.
+> **Note:** The documents currently listed in each folder are **starter examples** created to verify formatting, links, footnotes, and validation rules. They are not real career research yet.
 
-## Roles
+## Directories
 
-* [Example Role Profile](roles/example-role-profile.md) - Starter draft illustrating how to document responsibilities, signals, and open questions for a target role.
-
-## Evidence
-
-* [Example Research Note](evidence/example-research-note.md) - Starter draft demonstrating external source metadata and footnote-based per-claim attribution.
-
-## Insights
-
-* [Example Career Insight](insights/example-career-insight.md) - Starter draft showing how to synthesize hypotheses from AI discussions with links to roles and evidence.
+* [Roles](roles/index.md) - Target role and career profiles exploring responsibilities, signals, and open questions.
+* [Evidence](evidence/index.md) - Summaries of reports, papers, and external references with footnote-based attribution.
+* [Insights](insights/index.md) - Hypotheses and synthesis derived from AI discussions and linked to roles and evidence.
 
 ## Bundle History
 

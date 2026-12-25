@@ -305,3 +305,54 @@ export function extractFirstHeading(markdown: string): string | undefined {
   const match = /^#\s+(.+)$/m.exec(withoutFenced);
   return match ? match[1].trim() : undefined;
 }
+
+const ACTOR_RE = /^([^\s/:]+\/\S+|[A-Za-z][A-Za-z0-9+.-]*:\S+)$/;
+const SPDX_RE = /^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$/;
+const FOOTNOTE_REF_RE = /\[\^([^\]\s]+)\]/g;
+const FOOTNOTE_DEF_LINE_RE = /^\s*\[\^[^\]\s]+\]:/;
+
+export function isValidActor(value: unknown): boolean {
+  return typeof value === 'string' && ACTOR_RE.test(value);
+}
+
+export function isValidSpdx(value: string): boolean {
+  return SPDX_RE.test(value.trim());
+}
+
+/**
+ * Per OKF v0.3 trust.md §Paths #6:
+ * A sources[].resource containing whitespace (and no URI scheme) is a scope
+ * descriptor (e.g. "AI discussion - starter example"), not a bundle path.
+ */
+export function isScopeDescriptor(resource: string): boolean {
+  const trimmed = resource.trim();
+  if (isExternalUri(trimmed) || trimmed.startsWith('//')) return false;
+  return /\s/.test(trimmed);
+}
+
+/**
+ * Extract unique footnote reference labels ([^label]) from prose lines,
+ * ignoring fenced code blocks, inline code spans, and footnote definition lines.
+ */
+export function extractFootnoteReferences(markdown: string): string[] {
+  const withoutFenced = markdown.replace(/^(```|~~~)[\s\S]*?^\1[ \t]*$/gm, '');
+  const labels: string[] = [];
+  const seen = new Set<string>();
+
+  for (const line of withoutFenced.split('\n')) {
+    if (FOOTNOTE_DEF_LINE_RE.test(line)) continue;
+    const cleaned = line.replace(/`[^`\n]*`/g, '');
+    FOOTNOTE_REF_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = FOOTNOTE_REF_RE.exec(cleaned)) !== null) {
+      const label = match[1];
+      if (!seen.has(label)) {
+        seen.add(label);
+        labels.push(label);
+      }
+    }
+  }
+
+  return labels;
+}
+

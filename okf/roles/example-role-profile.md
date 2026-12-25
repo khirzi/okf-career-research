@@ -7,7 +7,8 @@ tags:
   - example
   - starter
 sources:
-  - resource: "AI discussion - starter example"
+  - id: starter-example
+    resource: "AI discussion - starter example"
     title: "Bundle Initialization Example"
 generated:
   by: "google-ai-studio-build/gemini"

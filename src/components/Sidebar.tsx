@@ -59,22 +59,33 @@ export function Sidebar({
 
   const groupedFolders = bundle.folders
     .map((folder) => {
-      const docs = bundle.documents.filter(
+      const folderDocs = bundle.documents.filter((d) => d.folder === folder);
+      const subIndex = folderDocs.find((d) => d.kind === 'sub-index');
+      const docs = folderDocs.filter(
         (d) =>
-          d.folder === folder &&
+          d.kind !== 'sub-index' &&
           matchesSearch(d, normalizedQuery) &&
           matchesStatusFilter(d, statusFilter),
       );
-      return { folder, docs };
+      const showSubIndex =
+        subIndex &&
+        statusFilter === 'all' &&
+        matchesSearch(subIndex, normalizedQuery);
+      return {
+        folder,
+        subIndex: showSubIndex ? subIndex : undefined,
+        docs,
+        conceptCount: docs.filter((d) => d.kind === 'concept').length,
+      };
     })
-    .filter((group) => group.docs.length > 0);
+    .filter((group) => group.docs.length > 0 || group.subIndex !== undefined);
 
   const visibleRootNonConcepts = rootNonConcepts.filter(
     (d) => matchesSearch(d, normalizedQuery) && matchesStatusFilter(d, statusFilter),
   );
 
   const totalMatches =
-    groupedFolders.reduce((sum, g) => sum + g.docs.length, 0) +
+    groupedFolders.reduce((sum, g) => sum + g.docs.length + (g.subIndex ? 1 : 0), 0) +
     visibleRootNonConcepts.length;
 
   return (
@@ -182,7 +193,7 @@ export function Sidebar({
         </div>
 
         {/* Folder Groups */}
-        {groupedFolders.map(({ folder, docs }) => (
+        {groupedFolders.map(({ folder, subIndex, docs, conceptCount }) => (
           <div key={folder}>
             <div className="px-2 mb-1.5 flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
@@ -190,10 +201,29 @@ export function Sidebar({
                 {formatFolderLabel(folder)}
               </span>
               <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                {docs.length}
+                {conceptCount}
               </span>
             </div>
             <ul className="space-y-1">
+              {subIndex && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => onSelectDoc(subIndex.path)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-left transition-colors border ${
+                      selectedPath === subIndex.path
+                        ? 'bg-blue-50/90 border-blue-200 text-blue-900 font-semibold'
+                        : 'bg-transparent border-transparent text-slate-600 hover:bg-slate-50 hover:border-slate-200'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+                      <span className="truncate font-mono text-xs">index.md</span>
+                    </span>
+                    {subIndex.health !== 'OK' && <HealthBadge health={subIndex.health} />}
+                  </button>
+                </li>
+              )}
               {docs.map((doc) => {
                 const active = selectedPath === doc.path;
                 const isConcept = doc.kind === 'concept';

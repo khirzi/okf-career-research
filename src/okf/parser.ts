@@ -14,10 +14,12 @@ import type {
 import {
   asNonEmptyString,
   extractFirstHeading,
+  extractFootnoteReferences,
   getDisplayTitleFromPath,
   isAbsent,
   isBlankString,
   isPlainObject,
+  isValidActor,
   parseOkfTimestamp,
   toList,
 } from './utils';
@@ -48,6 +50,17 @@ const KNOWN_SOURCE_KEYS = new Set([
   'last_modified',
   'usage_window',
 ]);
+
+const STRING_KEYS = [
+  'okf_version',
+  'license',
+  'type',
+  'title',
+  'description',
+  'resource',
+  'status',
+  'superseded_by',
+];
 
 interface FrontmatterSplit {
   hasFrontmatter: boolean;
@@ -113,27 +126,40 @@ function collectExtensions(
 
 function parseUsageWindow(
   raw: unknown,
-  docPath: string,
   addIssue: (severity: ValidationIssue['severity'], code: string, message: string, detail?: string) => void,
   label: string,
 ): UsageWindow | undefined {
   if (isAbsent(raw)) return undefined;
   if (!isPlainObject(raw)) {
-    addIssue('warning', 'invalid-usage-window', `${label} should be a mapping with "from" and "to" fields.`);
+    addIssue('warning', 'W101', `${label} is a { from, to } mapping of timestamps (section 5.1).`);
     return undefined;
   }
 
-  const fromRaw = asNonEmptyString(raw.from) ?? (raw.from instanceof Date ? raw.from.toISOString() : undefined);
-  const toRaw = asNonEmptyString(raw.to) ?? (raw.to instanceof Date ? raw.to.toISOString() : undefined);
+  const fromRaw =
+    asNonEmptyString(raw.from) ??
+    (raw.from instanceof Date ? raw.from.toISOString() : undefined);
+  const toRaw =
+    asNonEmptyString(raw.to) ??
+    (raw.to instanceof Date ? raw.to.toISOString() : undefined);
 
   const fromParsed = !isAbsent(raw.from) ? parseOkfTimestamp(raw.from) : null;
   const toParsed = !isAbsent(raw.to) ? parseOkfTimestamp(raw.to) : null;
 
   if (!isAbsent(raw.from) && !fromParsed) {
-    addIssue('warning', 'malformed-timestamp', `${label}.from has a malformed timestamp.`, String(raw.from));
+    addIssue(
+      'warning',
+      'W101',
+      `${label}.from is an RFC 3339 date-time with an offset or a date YYYY-MM-DD (section 5).`,
+      String(raw.from),
+    );
   }
   if (!isAbsent(raw.to) && !toParsed) {
-    addIssue('warning', 'malformed-timestamp', `${label}.to has a malformed timestamp.`, String(raw.to));
+    addIssue(
+      'warning',
+      'W101',
+      `${label}.to is an RFC 3339 date-time with an offset or a date YYYY-MM-DD (section 5).`,
+      String(raw.to),
+    );
   }
 
   if (!fromRaw && !toRaw) return undefined;
@@ -148,6 +174,7 @@ function validateLogHeadings(
   const withoutFenced = body.replace(/^(```|~~~)[\s\S]*?^\1[ \t]*$/gm, '');
   const lines = withoutFenced.split('\n');
   const isoDateHeadingRe = /^\d{4}-\d{2}-\d{2}$/;
+  let previousDate: string | null = null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -156,9 +183,18 @@ function validateLogHeadings(
       if (!isoDateHeadingRe.test(heading) || !parseOkfTimestamp(heading)) {
         addIssue(
           'error',
-          'invalid-log-date-heading',
-          `Invalid date heading in ${docPath}: "## ${heading}". Expected ISO 8601 format "## YYYY-MM-DD".`,
+          'E005',
+          `A log.md date heading must be YYYY-MM-DD (section 9); found "${heading}" in ${docPath}.`,
         );
+      } else {
+        if (previousDate !== null && heading > previousDate) {
+          addIssue(
+            'warning',
+            'W118',
+            `log.md puts the newest date first (section 9); ${heading} follows ${previousDate}.`,
+          );
+        }
+        previousDate = heading;
       }
     }
   }
@@ -207,7 +243,6 @@ export function parseOkfDocument(
   const isRoot = folder === '';
   const isIndexFile = filename === 'index.md';
   const isLogFile = filename === 'log.md';
-  const isReserved = isIndexFile || isLogFile;
 
   const split = splitFrontmatter(rawContent);
   let frontmatter: Record<string, unknown> | null = null;
@@ -215,25 +250,17 @@ export function parseOkfDocument(
 
   if (split.hasFrontmatter) {
     if (isLogFile) {
-      addIssue(
-        'error',
-        'log-frontmatter-forbidden',
-        `Reserved file "${bundlePath}" must not contain YAML frontmatter.`,
-      );
+      addIssue('error', 'E006', `log.md must have no frontmatter (section 9).`);
     } else if (isIndexFile && !isRoot) {
-      addIssue(
-        'error',
-        'sub-index-frontmatter-forbidden',
-        `Subdirectory index file "${bundlePath}" must not contain YAML frontmatter.`,
-      );
+      addIssue('error', 'E004', `An index.md below the bundle root must have no frontmatter (section 8).`);
     }
 
     if (split.unterminated) {
       frontmatterFatalError = true;
       addIssue(
         'error',
-        'unterminated-frontmatter',
-        'Frontmatter starts with "---" but has no closing "---" delimiter line.',
+        'E002',
+        'Frontmatter starts with "---" but has no closing "---" delimiter line (section 4).',
       );
     } else if (split.yamlText !== null) {
       try {
@@ -252,10 +279,10 @@ export function parseOkfDocument(
               err.message.toLowerCase().includes('duplicate');
             addIssue(
               'error',
-              isDup ? 'duplicate-yaml-key' : 'yaml-parse-error',
+              isDup ? 'E007' : 'E002',
               isDup
-                ? `Duplicate YAML key in frontmatter: ${err.message}`
-                : `Malformed YAML frontmatter: ${err.message}`,
+                ? `Frontmatter repeats a key; keys must be unique (section 4): ${err.message}`
+                : `Frontmatter does not parse as a valid YAML mapping (section 4): ${err.message}`,
             );
           }
         }
@@ -269,8 +296,8 @@ export function parseOkfDocument(
               frontmatterFatalError = true;
               addIssue(
                 'error',
-                'custom-yaml-tag',
-                `Custom or unsupported YAML tag in frontmatter: ${warn.message}`,
+                'E002',
+                `Custom or unsupported YAML tag in frontmatter (section 4): ${warn.message}`,
               );
             }
           }
@@ -279,22 +306,14 @@ export function parseOkfDocument(
         if (!frontmatterFatalError) {
           if (!doc.contents || !isMap(doc.contents)) {
             frontmatterFatalError = true;
-            addIssue(
-              'error',
-              'non-mapping-frontmatter',
-              'YAML frontmatter must be a key-value mapping.',
-            );
+            addIssue('error', 'E002', 'Frontmatter must parse as a YAML mapping (section 4).');
           } else {
             const jsValue = doc.toJS();
             if (isPlainObject(jsValue)) {
               frontmatter = jsValue;
             } else {
               frontmatterFatalError = true;
-              addIssue(
-                'error',
-                'non-mapping-frontmatter',
-                'YAML frontmatter must be a key-value mapping.',
-              );
+              addIssue('error', 'E002', 'Frontmatter must parse as a YAML mapping (section 4).');
             }
           }
         }
@@ -302,14 +321,14 @@ export function parseOkfDocument(
         frontmatterFatalError = true;
         addIssue(
           'error',
-          'yaml-parse-error',
-          `Failed to parse YAML frontmatter: ${err instanceof Error ? err.message : String(err)}`,
+          'E002',
+          `Failed to parse YAML frontmatter (section 4): ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     }
   }
 
-  // Validate log.md date headings
+  // Validate log.md date headings (E005) and newest-first order (W118)
   if (isLogFile) {
     validateLogHeadings(split.body, bundlePath, addIssue);
   }
@@ -330,40 +349,62 @@ export function parseOkfDocument(
       kind = 'non-concept';
       if (!frontmatterFatalError) {
         if (!split.hasFrontmatter) {
-          addIssue(
-            'warning',
-            'missing-frontmatter',
-            'Non-reserved Markdown file has no YAML frontmatter and was skipped as a concept.',
-          );
+          addIssue('warning', 'W120', 'Not a concept: the file has no frontmatter (section 3.2).');
         } else {
           addIssue(
             'warning',
-            'missing-concept-type',
-            'Non-reserved Markdown file is missing a non-empty "type" field and was skipped as a concept.',
+            'W120',
+            'Not a concept: the frontmatter has no non-empty type (section 3.2).',
           );
         }
       }
     }
   }
 
-  // Extract root index metadata
-  let okfVersion: string | undefined;
-  let license: string | undefined;
-  if (kind === 'root-index') {
-    const rawVer = frontmatter?.okf_version;
-    if (isAbsent(rawVer) || isBlankString(rawVer)) {
-      addIssue('warning', 'missing-okf-version', 'Bundle-root index.md is missing "okf_version".');
-    } else {
-      okfVersion = String(rawVer).trim();
-      if (okfVersion !== '0.3') {
+  // Check W117: string fields that parsed as non-string (e.g., unquoted okf_version: 0.3 or boolean)
+  if (frontmatter && !frontmatterFatalError) {
+    for (const key of STRING_KEYS) {
+      const value = frontmatter[key];
+      if (isAbsent(value)) continue;
+      if (typeof value !== 'string') {
         addIssue(
           'warning',
-          'unexpected-okf-version',
-          `Bundle declares okf_version "${okfVersion}". This validator targets OKF v0.3.`,
+          'W117',
+          `Quote ${key}: it parses as ${typeof value}, not a string (section 4).`,
+          String(value),
         );
       }
     }
-    license = frontmatter ? asNonEmptyString(frontmatter.license) : undefined;
+  }
+
+  // Extract root index metadata (W125)
+  let okfVersion: string | undefined;
+  let license: string | undefined;
+  if (kind === 'root-index') {
+    if (!split.hasFrontmatter) {
+      addIssue(
+        'warning',
+        'W125',
+        'Give the root index.md frontmatter with okf_version: "0.3" (section 8.1).',
+      );
+    } else {
+      const rawVer = frontmatter?.okf_version;
+      if (isAbsent(rawVer) || isBlankString(rawVer)) {
+        addIssue('warning', 'W125', 'Add okf_version: "0.3" to the root index.md (section 8.1).');
+      } else {
+        okfVersion = String(rawVer).trim();
+        if (okfVersion !== '0.3') {
+          addIssue(
+            'warning',
+            'unexpected-okf-version',
+            `Bundle declares okf_version "${okfVersion}". This validator targets OKF v0.3.`,
+          );
+        }
+      }
+    }
+    if (frontmatter && !isAbsent(frontmatter.license) && !isBlankString(frontmatter.license)) {
+      license = String(frontmatter.license).trim();
+    }
   }
 
   // Common display metadata
@@ -372,28 +413,50 @@ export function parseOkfDocument(
   const fallbackTitle =
     kind === 'root-index'
       ? 'Bundle Index'
-      : kind === 'log'
-        ? 'Update Log'
-        : getDisplayTitleFromPath(bundlePath);
+      : kind === 'sub-index'
+        ? `${folder.split('/').pop() ?? 'Folder'} Index`
+        : kind === 'log'
+          ? 'Update Log'
+          : getDisplayTitleFromPath(bundlePath);
   const title = fmTitle ?? headingTitle ?? fallbackTitle;
   const description = frontmatter ? asNonEmptyString(frontmatter.description) : undefined;
   const resource = frontmatter ? asNonEmptyString(frontmatter.resource) : undefined;
   const type = kind === 'concept' && frontmatter ? asNonEmptyString(frontmatter.type) : undefined;
 
-  // Tags (§4.1): bare single string is ONE tag, never split by commas
+  // Tags (§4.1, §11.2): bare single string is ONE tag (never split by commas), warn W110
   const tags: string[] = [];
   if (frontmatter && !isAbsent(frontmatter.tags)) {
+    if (!Array.isArray(frontmatter.tags)) {
+      const hint =
+        typeof frontmatter.tags === 'string' && frontmatter.tags.includes(',')
+          ? ' Consumers read a scalar string as one tag and do not split on commas.'
+          : '';
+      addIssue(
+        'warning',
+        'W110',
+        `Write tags as a YAML list (sections 4.1 and 11.2).${hint}`,
+        String(frontmatter.tags),
+      );
+    } else if (frontmatter.tags.some((item) => typeof item !== 'string')) {
+      addIssue('warning', 'W110', 'Write tags as a YAML list of strings (section 4.1).');
+    }
+
     for (const item of toList(frontmatter.tags)) {
       const s = asNonEmptyString(typeof item === 'string' ? item : String(item));
       if (s !== undefined) tags.push(s);
     }
   }
 
-  // Status (§5.4): absent defaults to stable
+  // Status (§5.4): absent defaults to stable; unknown value warns W105
   let status = 'stable';
   let statusCanonical: OkfDocument['statusCanonical'] = 'stable';
   let statusIsDefault = true;
-  if (kind === 'concept' && frontmatter && !isAbsent(frontmatter.status) && !isBlankString(frontmatter.status)) {
+  if (
+    kind === 'concept' &&
+    frontmatter &&
+    !isAbsent(frontmatter.status) &&
+    !isBlankString(frontmatter.status)
+  ) {
     const rawStatus = String(frontmatter.status).trim();
     status = rawStatus;
     statusIsDefault = false;
@@ -403,24 +466,36 @@ export function parseOkfDocument(
       statusCanonical = 'unknown';
       addIssue(
         'warning',
-        'unknown-status',
-        `Unknown status value "${rawStatus}". Allowed values are draft, stable, or deprecated.`,
+        'W105',
+        `status must be draft, stable, or deprecated; consumers treat "${rawStatus}" as not current (section 5.4).`,
       );
     }
   }
 
-  // superseded_by
+  // superseded_by (W123 if present without status: deprecated)
   const supersededByRaw =
     frontmatter && !isAbsent(frontmatter.superseded_by)
       ? asNonEmptyString(frontmatter.superseded_by)
       : undefined;
+  if (kind === 'concept' && supersededByRaw && statusCanonical !== 'deprecated') {
+    addIssue(
+      'warning',
+      'W123',
+      'superseded_by has a meaning only with status: deprecated (section 5.4).',
+    );
+  }
 
-  // Freshness (§5.5)
+  // Freshness (§5.5, W101 / I201)
   let staleAfterRaw: string | undefined;
   let staleAfterParsed = null as OkfDocument['staleAfterParsed'];
   let freshness: FreshnessState = 'no_expiry';
 
-  if (kind === 'concept' && frontmatter && !isAbsent(frontmatter.stale_after) && !isBlankString(frontmatter.stale_after)) {
+  if (
+    kind === 'concept' &&
+    frontmatter &&
+    !isAbsent(frontmatter.stale_after) &&
+    !isBlankString(frontmatter.stale_after)
+  ) {
     const rawVal = frontmatter.stale_after;
     staleAfterRaw = rawVal instanceof Date ? rawVal.toISOString() : String(rawVal).trim();
     const parsed = parseOkfTimestamp(rawVal);
@@ -429,8 +504,8 @@ export function parseOkfDocument(
       staleAfterParsed = null;
       addIssue(
         'warning',
-        'malformed-stale-after',
-        `stale_after value "${staleAfterRaw}" is malformed. Use RFC 3339 date-time with timezone offset or YYYY-MM-DD.`,
+        'W101',
+        `stale_after does not parse, so consumers never treat the concept as fresh (section 5.5); found "${staleAfterRaw}".`,
       );
     } else {
       staleAfterParsed = parsed;
@@ -438,24 +513,30 @@ export function parseOkfDocument(
       if (freshness === 'stale') {
         addIssue(
           'info',
-          'stale-concept',
-          `Concept is stale (stale_after: ${parsed.raw}). Consider reviewing and updating.`,
+          'I201',
+          `The concept is stale: stale_after ${parsed.raw} has passed (section 5.5).`,
         );
       }
     }
   }
 
-  // generated (§5.2)
+  // generated (§5.2, W102 / W103 / W101 / W122)
   let generated: GeneratedInfo | undefined;
   if (frontmatter && !isAbsent(frontmatter.generated)) {
     if (!isPlainObject(frontmatter.generated)) {
-      addIssue(
-        'warning',
-        'invalid-generated',
-        '"generated" should be a mapping with "by" and "at" fields.',
-      );
+      addIssue('warning', 'W102', 'generated must be a mapping with a by field (section 5.2).');
     } else {
       const genBy = asNonEmptyString(frontmatter.generated.by);
+      if (!genBy) {
+        addIssue('warning', 'W102', 'generated must be a mapping with a by field (section 5.2).');
+      } else if (!isValidActor(genBy)) {
+        addIssue(
+          'warning',
+          'W103',
+          `generated.by must be an actor (<producer>/<version> or <scheme>:<id>, section 7); found "${genBy}".`,
+        );
+      }
+
       const genAtRaw = frontmatter.generated.at;
       let genAtStr: string | undefined;
       let genAtParsed = null;
@@ -465,11 +546,19 @@ export function parseOkfDocument(
         if (!genAtParsed) {
           addIssue(
             'warning',
-            'malformed-generated-at',
-            `generated.at value "${genAtStr}" is malformed. Use RFC 3339 date-time with timezone offset or YYYY-MM-DD.`,
+            'W101',
+            `generated.at is an RFC 3339 date-time with an offset or a date YYYY-MM-DD (section 5); found "${genAtStr}".`,
+          );
+        } else if (genAtParsed.kind === 'date') {
+          addIssue(
+            'warning',
+            'W122',
+            'Write generated.at as a date-time with offset, because consumers compare it with verified[].at (section 5).',
+            genAtStr,
           );
         }
       }
+
       generated = {
         by: genBy,
         at: genAtStr,
@@ -479,7 +568,7 @@ export function parseOkfDocument(
     }
   }
 
-  // verified & Trust Tier (§5.3, §7)
+  // verified & Trust Tier (§5.3, §7, W104 / W103 / W101 / W122 / I204)
   const verifiedEvents: VerificationEvent[] = [];
   if (frontmatter && !isAbsent(frontmatter.verified)) {
     const rawList = toList(frontmatter.verified);
@@ -487,8 +576,8 @@ export function parseOkfDocument(
       if (!isPlainObject(entry)) {
         addIssue(
           'warning',
-          'invalid-verified-entry',
-          `verified[${idx}] must be a mapping containing "by" and "at".`,
+          'W104',
+          `verified[${idx}] needs by and at; consumers ignore it (section 5.2).`,
         );
         return;
       }
@@ -499,24 +588,40 @@ export function parseOkfDocument(
       if (!by || !hasAt) {
         addIssue(
           'warning',
-          'incomplete-verified-entry',
-          `verified[${idx}] is missing required "${!by && !hasAt ? 'by" and "at' : !by ? 'by' : 'at'}" field and was ignored.`,
+          'W104',
+          `verified[${idx}] needs by and at; consumers ignore it (section 5.2).`,
         );
         return;
+      }
+
+      if (!isValidActor(by)) {
+        addIssue(
+          'warning',
+          'W103',
+          `verified[${idx}].by must be an actor (<producer>/<version> or <scheme>:<id>, such as human:<id>, section 7); found "${by}".`,
+        );
       }
 
       const atParsed = parseOkfTimestamp(atRaw);
       if (!atParsed) {
         addIssue(
           'warning',
-          'malformed-verified-at',
-          `verified[${idx}].at value "${String(atRaw)}" is malformed and was ignored. Use RFC 3339 date-time with timezone offset or YYYY-MM-DD.`,
+          'W101',
+          `verified[${idx}].at is an RFC 3339 date-time with an offset or a date YYYY-MM-DD (section 5); found "${String(atRaw)}".`,
         );
         return;
       }
 
-      const isCurrent =
-        !generated?.atParsed || atParsed.ms >= generated.atParsed.ms;
+      if (atParsed.kind === 'date') {
+        addIssue(
+          'warning',
+          'W122',
+          `Write verified[${idx}].at as a date-time with offset, because consumers compare it with generated.at (section 5).`,
+          atParsed.raw,
+        );
+      }
+
+      const isCurrent = !generated?.atParsed || atParsed.ms >= generated.atParsed.ms;
 
       verifiedEvents.push({
         by,
@@ -535,60 +640,90 @@ export function parseOkfDocument(
     trustTier = currentEvents.some((ev) => ev.actorKind === 'human')
       ? 'human-reviewed'
       : 'machine-confirmed';
+  } else if (verifiedEvents.length > 0) {
+    addIssue(
+      'info',
+      'I204',
+      'No verification is current: each verified event is older than generated.at, so consumers read the concept as unverified (section 5.3).',
+    );
   }
 
-  if (kind === 'concept' && trustTier === 'unverified') {
+  if (kind === 'concept' && trustTier === 'unverified' && verifiedEvents.length === 0) {
     addIssue(
       'info',
       'unverified-concept',
-      'Concept has no current verification event (trust tier: unverified).',
+      'Concept has no verification event (trust tier: unverified).',
     );
   }
 
   // usage_window (sibling of sources)
   const usageWindow = frontmatter
-    ? parseUsageWindow(frontmatter.usage_window, bundlePath, addIssue, 'usage_window')
+    ? parseUsageWindow(frontmatter.usage_window, addIssue, 'usage_window')
     : undefined;
 
-  // sources (§5.1)
+  // sources (§5.1, W106 / W107 / W109 / W103 / W101)
   const sources: SourceEntry[] = [];
+  const sourceIds = new Set<string>();
   if (frontmatter && !isAbsent(frontmatter.sources)) {
     const rawSources = toList(frontmatter.sources);
     rawSources.forEach((entry, idx) => {
       if (!isPlainObject(entry)) {
         addIssue(
           'warning',
-          'invalid-source-entry',
-          `sources[${idx}] must be a mapping containing a "resource" field.`,
+          'W106',
+          `sources[${idx}] needs a resource; consumers ignore it (section 5.1).`,
         );
         return;
       }
+
       const sResource = asNonEmptyString(entry.resource);
       if (!sResource) {
         addIssue(
           'warning',
-          'source-missing-resource',
-          `sources[${idx}] is missing required "resource" field.`,
+          'W106',
+          `sources[${idx}] needs a resource; consumers ignore it (section 5.1).`,
         );
       }
+
+      const sId = asNonEmptyString(entry.id);
+      if (sId) {
+        if (sourceIds.has(sId)) {
+          addIssue(
+            'warning',
+            'W107',
+            `sources[${idx}].id "${sId}" is not unique (section 5.1).`,
+          );
+        }
+        sourceIds.add(sId);
+      }
+
+      const sAuthor = asNonEmptyString(entry.author);
+      if (sAuthor && !isValidActor(sAuthor)) {
+        addIssue(
+          'warning',
+          'W103',
+          `sources[${idx}].author must be an actor (<producer>/<version> or <scheme>:<id>, section 7); found "${sAuthor}".`,
+        );
+      }
+
       const sLastModRaw = entry.last_modified;
       let sLastModStr: string | undefined;
       let sLastModParsed = null;
       if (!isAbsent(sLastModRaw) && !isBlankString(sLastModRaw)) {
-        sLastModStr = sLastModRaw instanceof Date ? sLastModRaw.toISOString() : String(sLastModRaw).trim();
+        sLastModStr =
+          sLastModRaw instanceof Date ? sLastModRaw.toISOString() : String(sLastModRaw).trim();
         sLastModParsed = parseOkfTimestamp(sLastModRaw);
         if (!sLastModParsed) {
           addIssue(
             'warning',
-            'malformed-source-last-modified',
-            `sources[${idx}].last_modified value "${sLastModStr}" is malformed.`,
+            'W101',
+            `sources[${idx}].last_modified is an RFC 3339 date-time with an offset or a date YYYY-MM-DD (section 5); found "${sLastModStr}".`,
           );
         }
       }
 
       const entryUsageWindow = parseUsageWindow(
         entry.usage_window,
-        bundlePath,
         addIssue,
         `sources[${idx}].usage_window`,
       );
@@ -596,13 +731,20 @@ export function parseOkfDocument(
       let usageCount: number | string | undefined;
       if (typeof entry.usage_count === 'number' || typeof entry.usage_count === 'string') {
         usageCount = entry.usage_count;
+        if (!entryUsageWindow && !usageWindow) {
+          addIssue(
+            'warning',
+            'W109',
+            `sources[${idx}].usage_count needs a usage_window that gives its period (section 5.1).`,
+          );
+        }
       }
 
       sources.push({
-        id: asNonEmptyString(entry.id),
+        id: sId,
         resource: sResource,
         title: asNonEmptyString(entry.title),
-        author: asNonEmptyString(entry.author),
+        author: sAuthor,
         usageCount,
         lastModified: sLastModStr,
         lastModifiedParsed: sLastModParsed,
@@ -610,6 +752,33 @@ export function parseOkfDocument(
         extensions: collectExtensions(entry, KNOWN_SOURCE_KEYS),
       });
     });
+  }
+
+  // Body footnotes check (W108) on concepts
+  if (kind === 'concept') {
+    const footnoteRefs = extractFootnoteReferences(split.body);
+    for (const label of footnoteRefs) {
+      if (!sourceIds.has(label)) {
+        addIssue(
+          'warning',
+          'W108',
+          `Footnote [^${label}] has no sources entry with that id (section 5.1).`,
+        );
+      }
+    }
+  }
+
+  // Unknown extension keys (I203 if missing x- prefix)
+  const extensionKeys = frontmatter
+    ? collectExtensions(frontmatter, KNOWN_TOP_LEVEL_KEYS)
+    : {};
+  const nonXExtensions = Object.keys(extensionKeys).filter((k) => !k.startsWith('x-'));
+  if (kind === 'concept' && nonXExtensions.length > 0) {
+    addIssue(
+      'info',
+      'I203',
+      `Extension keys without the x- prefix: ${nonXExtensions.join(', ')} (section 4.1).`,
+    );
   }
 
   // Optional fields Info notices for concepts
@@ -627,11 +796,6 @@ export function parseOkfDocument(
       );
     }
   }
-
-  // Preserve unknown extension keys
-  const extensionKeys = frontmatter
-    ? collectExtensions(frontmatter, KNOWN_TOP_LEVEL_KEYS)
-    : {};
 
   // Build search corpus (title, concept path/id, description, tags, and body)
   const searchText = [

@@ -1,6 +1,11 @@
 import { parseOkfDocument } from './parser';
 import type { BacklinkEntry, BundleSummary, OkfBundle, OkfDocument, ValidationIssue } from './types';
-import { extractMarkdownLinks, resolveBundlePath } from './utils';
+import {
+  extractMarkdownLinks,
+  isScopeDescriptor,
+  isValidSpdx,
+  resolveBundlePath,
+} from './utils';
 
 // Statically load all Markdown files under /okf/ as raw strings.
 // Updates automatically whenever files under okf/ are added or edited.
@@ -39,6 +44,50 @@ function addBacklink(
   }
 }
 
+interface FieldResolution {
+  status: 'external' | 'scope' | 'found' | 'fallback' | 'missing' | 'escape';
+  resolvedPath: string | null;
+}
+
+/**
+ * Resolve a frontmatter path field (resource, sources[].resource, superseded_by)
+ * with v0.3 leading-"/" semantics and v0.2 root-fallback detection (W119).
+ */
+function resolvePathField(
+  rawTarget: string,
+  fromDocPath: string,
+  byPath: Map<string, OkfDocument>,
+  allowScopeDescriptor: boolean,
+): FieldResolution {
+  if (allowScopeDescriptor && isScopeDescriptor(rawTarget)) {
+    return { status: 'scope', resolvedPath: null };
+  }
+
+  const res = resolveBundlePath(rawTarget, fromDocPath);
+  if (res.isExternal) return { status: 'external', resolvedPath: null };
+  if (res.escapesRoot) return { status: 'escape', resolvedPath: null };
+  if (res.decodeError || !res.resolvedPath) return { status: 'missing', resolvedPath: null };
+
+  if (byPath.has(res.resolvedPath)) {
+    return { status: 'found', resolvedPath: res.resolvedPath };
+  }
+
+  // Detect v0.2 bare bundle-root path written without leading "/" (W119)
+  if (!rawTarget.trim().startsWith('/') && !rawTarget.trim().startsWith('.')) {
+    const rootRes = resolveBundlePath(`/${rawTarget.trim()}`, fromDocPath);
+    if (
+      !rootRes.isExternal &&
+      !rootRes.escapesRoot &&
+      rootRes.resolvedPath &&
+      byPath.has(rootRes.resolvedPath)
+    ) {
+      return { status: 'fallback', resolvedPath: rootRes.resolvedPath };
+    }
+  }
+
+  return { status: 'missing', resolvedPath: null };
+}
+
 export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
   const documents: OkfDocument[] = [];
   const byPath = new Map<string, OkfDocument>();
@@ -54,25 +103,50 @@ export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
     byPath.set(doc.path, doc);
   }
 
-  // Second pass: resolve internal links, frontmatter path fields, and compute backlinks
+  // Second pass: resolve internal links (W115), path fields (W116/W119), license (W116), and backlinks
   const backlinksByPath = new Map<string, BacklinkEntry[]>();
+  const bundleLevelIssues: ValidationIssue[] = [];
+
+  if (!byPath.has('index.md')) {
+    bundleLevelIssues.push({
+      id: 'bundle#missing-root-index',
+      severity: 'warning',
+      code: 'W125',
+      message: 'Add a bundle-root index.md with okf_version: "0.3" (section 8.1).',
+      docPath: 'index.md',
+    });
+  }
 
   for (const doc of documents) {
-    // 1. Body Markdown links
+    // 0. Root index license check (SPDX expression or existing bundle file -> W116)
+    if (doc.kind === 'root-index' && doc.license && !isValidSpdx(doc.license)) {
+      const licRes = resolvePathField(doc.license, doc.path, byPath, false);
+      if (licRes.status !== 'found') {
+        doc.issues.push({
+          id: `${doc.path}#license-w116`,
+          severity: 'warning',
+          code: 'W116',
+          message: `license "${doc.license}" is not an SPDX expression or a file in the bundle (section 8.1).`,
+          docPath: doc.path,
+        });
+      }
+    }
+
+    // 1. Body Markdown links (W115)
     const links = extractMarkdownLinks(doc.body);
-    const seenBroken = new Set<string>();
+    const seenMissing = new Set<string>();
     for (const rawTarget of links) {
       const res = resolveBundlePath(rawTarget, doc.path);
       if (res.isExternal || res.isFragmentOnly) continue;
 
       if (res.escapesRoot) {
-        if (!seenBroken.has(rawTarget)) {
-          seenBroken.add(rawTarget);
+        if (!seenMissing.has(rawTarget)) {
+          seenMissing.add(rawTarget);
           doc.issues.push({
-            id: `${doc.path}#escape-${seenBroken.size}`,
-            severity: 'info',
-            code: 'link-outside-bundle',
-            message: `Link "${rawTarget}" resolves outside the okf/ bundle root and was blocked.`,
+            id: `${doc.path}#w115-escape-${seenMissing.size}`,
+            severity: 'warning',
+            code: 'W115',
+            message: `Link target "${rawTarget}" resolves outside the okf/ bundle root and was blocked (section 6.1).`,
             docPath: doc.path,
           });
         }
@@ -80,13 +154,13 @@ export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
       }
 
       if (res.decodeError || !res.resolvedPath) {
-        if (!seenBroken.has(rawTarget)) {
-          seenBroken.add(rawTarget);
+        if (!seenMissing.has(rawTarget)) {
+          seenMissing.add(rawTarget);
           doc.issues.push({
-            id: `${doc.path}#broken-${seenBroken.size}`,
-            severity: 'info',
-            code: 'broken-link',
-            message: `Link "${rawTarget}" could not be resolved inside the bundle.`,
+            id: `${doc.path}#w115-decode-${seenMissing.size}`,
+            severity: 'warning',
+            code: 'W115',
+            message: `Link target "${rawTarget}" could not be resolved inside the bundle (section 6.1).`,
             docPath: doc.path,
           });
         }
@@ -101,22 +175,22 @@ export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
           fromType: doc.type,
           relation: 'body link',
         });
-      } else if (!seenBroken.has(rawTarget)) {
-        seenBroken.add(rawTarget);
+      } else if (!seenMissing.has(rawTarget)) {
+        seenMissing.add(rawTarget);
         doc.issues.push({
-          id: `${doc.path}#broken-${seenBroken.size}`,
-          severity: 'info',
-          code: 'broken-link',
-          message: `Internal link target "${res.resolvedPath}" does not exist in this bundle (allowed by OKF v0.3).`,
+          id: `${doc.path}#w115-${seenMissing.size}`,
+          severity: 'warning',
+          code: 'W115',
+          message: `Link target "${rawTarget}" is not in the bundle (section 6.1).`,
           docPath: doc.path,
         });
       }
     }
 
-    // 2. Concept `resource` field
+    // 2. Concept `resource` field (W116 / W119)
     if (doc.resource) {
-      const res = resolveBundlePath(doc.resource, doc.path);
-      if (!res.isExternal && !res.escapesRoot && res.resolvedPath && byPath.has(res.resolvedPath)) {
+      const res = resolvePathField(doc.resource, doc.path, byPath, false);
+      if (res.status === 'found' && res.resolvedPath) {
         doc.resourceResolvedPath = res.resolvedPath;
         addBacklink(backlinksByPath, res.resolvedPath, {
           fromPath: doc.path,
@@ -125,14 +199,38 @@ export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
           fromType: doc.type,
           relation: 'resource',
         });
+      } else if (res.status === 'fallback' && res.resolvedPath) {
+        doc.resourceResolvedPath = res.resolvedPath;
+        doc.issues.push({
+          id: `${doc.path}#resource-w119`,
+          severity: 'warning',
+          code: 'W119',
+          message: `resource "${doc.resource}" resolves only from the bundle root (v0.2 fallback); write it as /${doc.resource} (section 6.2).`,
+          docPath: doc.path,
+        });
+        addBacklink(backlinksByPath, res.resolvedPath, {
+          fromPath: doc.path,
+          fromTitle: doc.title,
+          fromKind: doc.kind,
+          fromType: doc.type,
+          relation: 'resource',
+        });
+      } else if (res.status === 'missing' || res.status === 'escape') {
+        doc.issues.push({
+          id: `${doc.path}#resource-w116`,
+          severity: 'warning',
+          code: 'W116',
+          message: `resource "${doc.resource}" does not resolve to a file in the bundle (section 6.2).`,
+          docPath: doc.path,
+        });
       }
     }
 
-    // 3. `sources[].resource` fields
-    for (const source of doc.sources) {
-      if (!source.resource) continue;
-      const res = resolveBundlePath(source.resource, doc.path);
-      if (!res.isExternal && !res.escapesRoot && res.resolvedPath && byPath.has(res.resolvedPath)) {
+    // 3. `sources[].resource` fields (W116 / W119; space-containing values are scope descriptors)
+    doc.sources.forEach((source, idx) => {
+      if (!source.resource) return;
+      const res = resolvePathField(source.resource, doc.path, byPath, true);
+      if (res.status === 'found' && res.resolvedPath) {
         source.resolvedPath = res.resolvedPath;
         addBacklink(backlinksByPath, res.resolvedPath, {
           fromPath: doc.path,
@@ -141,45 +239,76 @@ export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
           fromType: doc.type,
           relation: 'source',
         });
-      }
-    }
-
-    // 4. `superseded_by` field
-    if (doc.supersededBy) {
-      const res = resolveBundlePath(doc.supersededBy.raw, doc.path);
-      doc.supersededBy.escapesRoot = res.escapesRoot;
-      if (!res.isExternal && !res.escapesRoot && res.resolvedPath) {
-        doc.supersededBy.resolvedPath = res.resolvedPath;
-        doc.supersededBy.exists = byPath.has(res.resolvedPath);
-        if (doc.supersededBy.exists) {
-          addBacklink(backlinksByPath, res.resolvedPath, {
-            fromPath: doc.path,
-            fromTitle: doc.title,
-            fromKind: doc.kind,
-            fromType: doc.type,
-            relation: 'superseded_by',
-          });
-        } else {
-          doc.issues.push({
-            id: `${doc.path}#superseded-missing`,
-            severity: 'info',
-            code: 'superseded-target-missing',
-            message: `superseded_by target "${res.resolvedPath}" was not found in this bundle.`,
-            docPath: doc.path,
-          });
-        }
-      } else if (res.escapesRoot) {
+      } else if (res.status === 'fallback' && res.resolvedPath) {
+        source.resolvedPath = res.resolvedPath;
         doc.issues.push({
-          id: `${doc.path}#superseded-escape`,
-          severity: 'info',
-          code: 'superseded-outside-bundle',
-          message: `superseded_by target "${doc.supersededBy.raw}" resolves outside the okf/ bundle root.`,
+          id: `${doc.path}#source-${idx}-w119`,
+          severity: 'warning',
+          code: 'W119',
+          message: `sources[${idx}].resource "${source.resource}" resolves only from the bundle root (v0.2 fallback); write it as /${source.resource} (section 6.2).`,
+          docPath: doc.path,
+        });
+        addBacklink(backlinksByPath, res.resolvedPath, {
+          fromPath: doc.path,
+          fromTitle: doc.title,
+          fromKind: doc.kind,
+          fromType: doc.type,
+          relation: 'source',
+        });
+      } else if (res.status === 'missing' || res.status === 'escape') {
+        doc.issues.push({
+          id: `${doc.path}#source-${idx}-w116`,
+          severity: 'warning',
+          code: 'W116',
+          message: `sources[${idx}].resource "${source.resource}" does not resolve to a file in the bundle (section 6.2).`,
+          docPath: doc.path,
+        });
+      }
+    });
+
+    // 4. `superseded_by` field (W116 / W119)
+    if (doc.supersededBy) {
+      const res = resolvePathField(doc.supersededBy.raw, doc.path, byPath, false);
+      doc.supersededBy.escapesRoot = res.status === 'escape';
+      if (res.status === 'found' && res.resolvedPath) {
+        doc.supersededBy.resolvedPath = res.resolvedPath;
+        doc.supersededBy.exists = true;
+        addBacklink(backlinksByPath, res.resolvedPath, {
+          fromPath: doc.path,
+          fromTitle: doc.title,
+          fromKind: doc.kind,
+          fromType: doc.type,
+          relation: 'superseded_by',
+        });
+      } else if (res.status === 'fallback' && res.resolvedPath) {
+        doc.supersededBy.resolvedPath = res.resolvedPath;
+        doc.supersededBy.exists = true;
+        doc.issues.push({
+          id: `${doc.path}#superseded-w119`,
+          severity: 'warning',
+          code: 'W119',
+          message: `superseded_by "${doc.supersededBy.raw}" resolves only from the bundle root (v0.2 fallback); write it as /${doc.supersededBy.raw} (section 6.2).`,
+          docPath: doc.path,
+        });
+        addBacklink(backlinksByPath, res.resolvedPath, {
+          fromPath: doc.path,
+          fromTitle: doc.title,
+          fromKind: doc.kind,
+          fromType: doc.type,
+          relation: 'superseded_by',
+        });
+      } else if (res.status === 'missing' || res.status === 'escape') {
+        doc.issues.push({
+          id: `${doc.path}#superseded-w116`,
+          severity: 'warning',
+          code: 'W116',
+          message: `superseded_by "${doc.supersededBy.raw}" does not resolve to a file in the bundle (section 6.2).`,
           docPath: doc.path,
         });
       }
     }
 
-    // Recompute doc health after second-pass link issues
+    // Recompute doc health after second-pass link & path issues
     if (doc.issues.some((i) => i.severity === 'error')) {
       doc.health = 'Error';
     } else if (doc.issues.some((i) => i.severity === 'warning')) {
@@ -204,7 +333,10 @@ export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
     return a.localeCompare(b);
   });
 
-  const allIssues: ValidationIssue[] = documents.flatMap((d) => d.issues);
+  const allIssues: ValidationIssue[] = [
+    ...bundleLevelIssues,
+    ...documents.flatMap((d) => d.issues),
+  ];
   const concepts = documents.filter((d) => d.kind === 'concept');
 
   const errorCount = allIssues.filter((i) => i.severity === 'error').length;
@@ -229,7 +361,10 @@ export function loadOkfBundle(nowMs: number = Date.now()): OkfBundle {
   const rootIndex = byPath.get('index.md');
 
   return {
-    title: rootIndex?.title && rootIndex.title !== 'Bundle Index' ? rootIndex.title : 'Ideal Career Research',
+    title:
+      rootIndex?.title && rootIndex.title !== 'Bundle Index'
+        ? rootIndex.title
+        : 'Ideal Career Research',
     description:
       rootIndex?.description ??
       'Open Knowledge Format (OKF) v0.3 knowledge bundle viewer and validator.',
