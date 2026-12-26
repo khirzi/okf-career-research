@@ -7,7 +7,7 @@ metadata:
   publisher: google
 ---
 
-> Local verbatim excerpt from https://raw.githubusercontent.com/open-knowledge-format/open-knowledge-format/main/skills/okf-generate/SKILL.md (retrieved 2026-12-24, dfef2d1572aba0f9a1b7d305f6cf02836b62cce1).
+> Local verbatim excerpt from https://raw.githubusercontent.com/open-knowledge-format/open-knowledge-format/dfef2d1572aba0f9a1b7d305f6cf02836b62cce1/skills/okf-generate/SKILL.md (retrieved 2026-12-25, dfef2d1572aba0f9a1b7d305f6cf02836b62cce1).
 
 # Generate an OKF bundle
 
@@ -88,7 +88,20 @@ To answer questions from a bundle, use the `okf-consume` skill.
 5. When you regenerate the root `index.md`, keep its existing frontmatter.
 6. Add an entry to `log.md` for the change. Do not put frontmatter in `log.md`. Use a `## YYYY-MM-DD` heading and put the newest date first.
 
-[Omitted from local excerpt: ### 8. Validate — not applicable to this web-only career research bundle; see upstream URL.]
+### 8. Validate
+
+1. Run the validator from this skill's directory:
+
+   ```bash
+   python3 scripts/validate.py <bundle-root>
+   ```
+
+2. Fix each error. Errors mark conformance failures (section 11.1).
+3. Fix each warning, or tell the user why you kept it. Warning `W120`, a file that is not a concept, is correct only for documentation such as a `README.md`.
+4. Read the info findings, such as stale concepts and verifications older than the content.
+5. If you cannot run the script, check the conformance rules of section 11.1 by hand.
+
+The validator needs Python 3.9 or later and PyYAML (`pip install pyyaml`). Use `--json` for structured output and `--strict` to fail on warnings.
 
 ### 9. Report
 
